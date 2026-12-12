@@ -6,6 +6,8 @@ import { globalLimiter } from './middlewares/rate-limit.middleware.js';
 import { notFound, errorHandler } from './middlewares/error.middleware.js';
 import authRoute from './routes/auth.routes.js';
 import usersRoute from './routes/users.routes.js';
+import productsRoute from './routes/products.routes.js';
+import suppliersRoute from './routes/suppliers.routes.js';
 
 export function createApp() {
     const app = express();
@@ -32,6 +34,8 @@ export function createApp() {
 
     app.use('/api/auth', authRoute);
     app.use('/api/users', usersRoute);
+    app.use('/api/products', productsRoute);
+    app.use('/api/suppliers', suppliersRoute);
 
     app.use(notFound);
 
