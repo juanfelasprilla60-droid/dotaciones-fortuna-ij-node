@@ -169,11 +169,14 @@ export const createOrder = asyncHandler(async (req, res) => {
             const quantity = Number(item.quantity);
             const price = Number(item.sale_price);
             const newStock = Number(item.stock) - quantity;
+            const variantJson = item.variant == null
+                ? null
+                : (typeof item.variant === 'string' ? item.variant : JSON.stringify(item.variant));
 
             await connection.execute(
                 `INSERT INTO order_items (order_id, product_id, name, quantity, unit_price, subtotal, variant)
                  VALUES (?, ?, ?, ?, ?, ?, ?)`,
-                [id, item.product_id, item.name, quantity, price, price * quantity, item.variant]
+                [id, item.product_id, item.name, quantity, price, price * quantity, variantJson]
             );
 
             await connection.execute('UPDATE products SET stock = ? WHERE id = ?', [newStock, item.product_id]);
