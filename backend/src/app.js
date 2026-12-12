@@ -10,6 +10,7 @@ import productsRoute from './routes/products.routes.js';
 import suppliersRoute from './routes/suppliers.routes.js';
 import inventoryRoute from './routes/inventory.routes.js';
 import cartRoute from './routes/cart.routes.js';
+import ordersRoute from './routes/orders.routes.js';
 
 export function createApp() {
     const app = express();
@@ -40,6 +41,7 @@ export function createApp() {
     app.use('/api/suppliers', suppliersRoute);
     app.use('/api/inventory', inventoryRoute);
     app.use('/api/cart', cartRoute);
+    app.use('/api/orders', ordersRoute);
 
     app.use(notFound);
 
