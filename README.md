@@ -111,7 +111,9 @@ También puedes crear clientes desde `/registro`.
 ## Postman
 
 Importa `postman/DotacionesFortunaIJ.postman_collection.json` en Postman.
-La guía de variables y orden de ejecución está en `postman/README.md`.
+La colección usa un token por rol (`adminToken`, `empleadoToken`,
+`clienteToken`), valida el token antes de cada petición protegida y comprueba
+los permisos de cada rol. La guía completa está en `postman/README.md`.
 
 ## Documentación
 

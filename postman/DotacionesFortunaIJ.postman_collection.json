@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Dotaciones Fortuna IJ — API",
-    "description": "Colección de pruebas de la API Node.js + MySQL de Dotaciones Fortuna IJ. Configura las variables y ejecuta las carpetas en orden: Auth, Usuarios, Proveedores, Productos, Inventario, Carrito, Pedidos, PQRS.",
+    "description": "Colección de pruebas de la API **Dotaciones Fortuna IJ** (Node.js + MySQL).\n\n## Tokens por rol\n| Variable | Rol | Alcance |\n|---|---|---|\n| `adminToken` | `GERENTE_GENERAL` | Acceso total: usuarios, proveedores, productos, inventario, pedidos y PQRS. |\n| `empleadoToken` | `EMPLEADO` | Kardex, pedidos y bandeja PQRS. No administra usuarios, productos ni movimientos. |\n| `clienteToken` | `CLIENTE` | Catálogo, su carrito, sus pedidos y sus PQRS. |\n\n## Cómo funciona\n1. Ejecuta **01 · Autenticación** para generar los tres tokens.\n2. Cada petición protegida envía `Authorization: Bearer {{token-del-rol}}`.\n3. Un script de **pre-request** detiene la petición con un mensaje claro si falta el token.\n4. La carpeta **09 · Permisos por rol** valida los 200 y 403 esperados para cada rol.\n\n> Los endpoints públicos (`/health`, login, registro, recuperación de contraseña, catálogo y PQRS anónima) no envían token.\n\nLa colección se puede regenerar con `node postman/build-collection.mjs`.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -10,11 +10,19 @@
       "value": "http://localhost:3000/api"
     },
     {
-      "key": "token",
+      "key": "serverUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "adminToken",
       "value": ""
     },
     {
-      "key": "role",
+      "key": "empleadoToken",
+      "value": ""
+    },
+    {
+      "key": "clienteToken",
       "value": ""
     },
     {
@@ -28,6 +36,10 @@
     {
       "key": "empleadoEmail",
       "value": "empleado@dotacionesfortunaij.com"
+    },
+    {
+      "key": "empleadoPassword",
+      "value": "Admin123*"
     },
     {
       "key": "clienteEmail",
@@ -69,13 +81,15 @@
   "item": [
     {
       "name": "00 · Salud",
+      "description": "Verificación básica de que la API responde. Endpoint público, no requiere token.",
       "item": [
         {
           "name": "Health check",
+          "description": "Público. Confirma que el servidor está arriba.",
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/health"
+            "url": "{{serverUrl}}/health"
           },
           "event": [
             {
@@ -92,10 +106,12 @@
       ]
     },
     {
-      "name": "01 · Auth",
+      "name": "01 · Autenticación y tokens",
+      "description": "Genera los tres tokens que usan las demás carpetas:\n- **adminToken** → `GERENTE_GENERAL` (administrador, acceso total).\n- **empleadoToken** → `EMPLEADO` (inventario de lectura, pedidos y PQRS).\n- **clienteToken** → `CLIENTE` (solo catálogo, su carrito, sus pedidos y sus PQRS).\n\nEjecuta primero los tres login. Cada petición protegida verifica que su token exista antes de llamar a la API.",
       "item": [
         {
-          "name": "Registrar cliente",
+          "name": "Registrar cliente (público)",
+          "description": "Público. Crea un cliente nuevo con un correo único.",
           "request": {
             "method": "POST",
             "header": [
@@ -107,7 +123,7 @@
             "url": "{{baseUrl}}/auth/register",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Cliente\",\n  \"lastName\": \"Prueba\",\n  \"email\": \"cliente.prueba@fortunaij.com\",\n  \"password\": \"Cliente123*\",\n  \"phone\": \"3000000009\"\n}",
+              "raw": "{\n  \"name\": \"Cliente\",\n  \"lastName\": \"Prueba\",\n  \"email\": \"cliente.prueba.{{$timestamp}}@fortunaij.com\",\n  \"password\": \"Cliente123*\",\n  \"phone\": \"3000000009\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -121,19 +137,15 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Cliente registrado\", () => pm.response.to.have.status(201));",
-                  "pm.test(\"Login exitoso\", () => pm.response.to.have.status(200));",
-                  "const json = pm.response.json();",
-                  "pm.test(\"Devuelve token\", () => pm.expect(json.token).to.be.a(\"string\"));",
-                  "if (json.token) pm.collectionVariables.set(\"token\", json.token);",
-                  "if (json.data && json.data.role) pm.collectionVariables.set(\"role\", json.data.role);"
+                  "pm.test(\"Cliente registrado\", () => pm.response.to.have.status(201));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Login gerente (guarda token)",
+          "name": "Login administrador (gerente)",
+          "description": "Público. Guarda adminToken y valida el rol GERENTE_GENERAL.",
           "request": {
             "method": "POST",
             "header": [
@@ -159,18 +171,57 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Login exitoso\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Login correcto\", () => pm.response.to.have.status(200));",
                   "const json = pm.response.json();",
-                  "pm.test(\"Devuelve token\", () => pm.expect(json.token).to.be.a(\"string\"));",
-                  "if (json.token) pm.collectionVariables.set(\"token\", json.token);",
-                  "if (json.data && json.data.role) pm.collectionVariables.set(\"role\", json.data.role);"
+                  "pm.test('Devuelve token del administrador', () => pm.expect(json.token).to.be.a('string').and.not.empty);",
+                  "pm.test('El rol es GERENTE_GENERAL', () => pm.expect(json.data && json.data.role).to.eql('GERENTE_GENERAL'));",
+                  "if (json.token) pm.collectionVariables.set('adminToken', json.token);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Login cliente (guarda token)",
+          "name": "Login empleado",
+          "description": "Público. Guarda empleadoToken y valida el rol EMPLEADO.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{empleadoEmail}}\",\n  \"password\": \"{{empleadoPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Login correcto\", () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test('Devuelve token del empleado', () => pm.expect(json.token).to.be.a('string').and.not.empty);",
+                  "pm.test('El rol es EMPLEADO', () => pm.expect(json.data && json.data.role).to.eql('EMPLEADO'));",
+                  "if (json.token) pm.collectionVariables.set('empleadoToken', json.token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login cliente",
+          "description": "Público. Guarda clienteToken y valida el rol CLIENTE.",
           "request": {
             "method": "POST",
             "header": [
@@ -196,55 +247,83 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Login exitoso\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Login correcto\", () => pm.response.to.have.status(200));",
                   "const json = pm.response.json();",
-                  "pm.test(\"Devuelve token\", () => pm.expect(json.token).to.be.a(\"string\"));",
-                  "if (json.token) pm.collectionVariables.set(\"token\", json.token);",
-                  "if (json.data && json.data.role) pm.collectionVariables.set(\"role\", json.data.role);"
+                  "pm.test('Devuelve token del cliente', () => pm.expect(json.token).to.be.a('string').and.not.empty);",
+                  "pm.test('El rol es CLIENTE', () => pm.expect(json.data && json.data.role).to.eql('CLIENTE'));",
+                  "if (json.token) pm.collectionVariables.set('clienteToken', json.token);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Renovar token",
+          "name": "Renovar token del administrador",
+          "description": "Cualquier usuario autenticado renueva su propio token.",
           "request": {
             "method": "GET",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/auth/renew-token"
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"Token renovado\", () => pm.response.to.have.status(200));",
-                  "if (json.token) pm.collectionVariables.set(\"token\", json.token);",
-                  "if (json.data && json.data.role) pm.collectionVariables.set(\"role\", json.data.role);"
+                  "const json = pm.response.json();",
+                  "if (json.token !== undefined && json.token !== null) pm.collectionVariables.set(\"adminToken\", json.token);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Obtener perfil",
+          "name": "Perfil del administrador",
+          "description": "Cualquier usuario autenticado consulta su propio perfil.",
           "request": {
             "method": "GET",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/auth/profile"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -257,13 +336,14 @@
           ]
         },
         {
-          "name": "Actualizar perfil",
+          "name": "Actualizar perfil del administrador",
+          "description": "Cualquier usuario autenticado actualiza sus propios datos.",
           "request": {
             "method": "PATCH",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -283,6 +363,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -294,13 +387,14 @@
           ]
         },
         {
-          "name": "Cambiar contraseña",
+          "name": "Cambiar contraseña del administrador",
+          "description": "Cualquier usuario autenticado cambia su contraseña. Mantén newPassword igual para no romper el login.",
           "request": {
             "method": "PATCH",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -320,6 +414,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -331,7 +438,8 @@
           ]
         },
         {
-          "name": "Solicitar recuperación",
+          "name": "Solicitar recuperación (público)",
+          "description": "Público. En desarrollo devuelve resetToken para probar el flujo sin correo.",
           "request": {
             "method": "POST",
             "header": [
@@ -359,14 +467,15 @@
                 "exec": [
                   "pm.test(\"Solicitud procesada\", () => pm.response.to.have.status(200));",
                   "const json = pm.response.json();",
-                  "if (json.resetToken) pm.collectionVariables.set(\"resetToken\", json.resetToken);"
+                  "if (json.resetToken !== undefined && json.resetToken !== null) pm.collectionVariables.set(\"resetToken\", json.resetToken);"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Restablecer contraseña",
+          "name": "Restablecer contraseña (público)",
+          "description": "Público. Usa el resetToken guardado por la petición anterior.",
           "request": {
             "method": "POST",
             "header": [
@@ -401,7 +510,8 @@
       ]
     },
     {
-      "name": "02 · Usuarios (gerente)",
+      "name": "02 · Usuarios — solo administrador",
+      "description": "Requiere **adminToken** (`GERENTE_GENERAL`). El empleado y el cliente reciben 403; se comprueba en la carpeta 09.",
       "item": [
         {
           "name": "Listar usuarios",
@@ -410,12 +520,25 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/users?limit=50&status=all"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -429,12 +552,13 @@
         },
         {
           "name": "Crear usuario",
+          "description": "Crea un empleado nuevo con correo único y guarda userId.",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -444,7 +568,7 @@
             "url": "{{baseUrl}}/users",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Nuevo\",\n  \"lastName\": \"Usuario\",\n  \"email\": \"nuevo.usuario@fortunaij.com\",\n  \"password\": \"Usuario123*\",\n  \"role\": \"EMPLEADO\",\n  \"documentType\": \"CC\",\n  \"documentNumber\": \"1000000003\",\n  \"phone\": \"3000000003\"\n}",
+              "raw": "{\n  \"name\": \"Nuevo\",\n  \"lastName\": \"Usuario\",\n  \"email\": \"nuevo.usuario.{{$timestamp}}@fortunaij.com\",\n  \"password\": \"Usuario123*\",\n  \"role\": \"EMPLEADO\",\n  \"documentType\": \"CC\",\n  \"documentNumber\": \"CC-{{$timestamp}}\",\n  \"phone\": \"3000000003\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -453,6 +577,19 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -473,12 +610,25 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/users/{{userId}}"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -497,7 +647,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -517,6 +667,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -534,7 +697,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -554,6 +717,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -571,12 +747,25 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/users/{{userId}}"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -591,7 +780,8 @@
       ]
     },
     {
-      "name": "03 · Proveedores",
+      "name": "03 · Proveedores — administrador",
+      "description": "Requiere **adminToken** (`GERENTE_GENERAL`). `ADMIN_INVENTARIO` también puede; el empleado y el cliente reciben 403.",
       "item": [
         {
           "name": "Listar proveedores",
@@ -600,12 +790,25 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/suppliers?limit=50&status=all"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -619,12 +822,13 @@
         },
         {
           "name": "Crear proveedor",
+          "description": "Usa NIT único y guarda supplierId.",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -634,7 +838,7 @@
             "url": "{{baseUrl}}/suppliers",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Proveedor de prueba\",\n  \"nit\": \"900000000-9\",\n  \"contactName\": \"Contacto Prueba\",\n  \"phone\": \"3001112233\",\n  \"email\": \"proveedor@prueba.com\",\n  \"address\": \"Calle 1 # 2-3\",\n  \"suppliedMaterials\": [\n    \"TELAS\",\n    \"HILOS\"\n  ],\n  \"notes\": \"Creado desde Postman\"\n}",
+              "raw": "{\n  \"name\": \"Proveedor de prueba\",\n  \"nit\": \"900-{{$timestamp}}\",\n  \"contactName\": \"Contacto Prueba\",\n  \"phone\": \"3001112233\",\n  \"email\": \"proveedor.{{$timestamp}}@prueba.com\",\n  \"address\": \"Calle 1 # 2-3\",\n  \"suppliedMaterials\": [\n    \"TELAS\",\n    \"HILOS\"\n  ],\n  \"notes\": \"Creado desde Postman\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -643,6 +847,19 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -663,12 +880,25 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/suppliers/{{supplierId}}"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -687,7 +917,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -707,6 +937,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -724,12 +967,25 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/suppliers/{{supplierId}}/restore"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -748,12 +1004,25 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/suppliers/{{supplierId}}"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -769,9 +1038,11 @@
     },
     {
       "name": "04 · Productos",
+      "description": "El catálogo (`GET /products`) es **público**, pero si se envía un token de personal incluye costos y proveedor.\nCrear, editar y desactivar requiere **adminToken** (`GERENTE_GENERAL` o `ADMIN_INVENTARIO`).\nEl producto creado se desactiva y se vuelve a reactivar para que las carpetas de inventario y carrito lo puedan usar.",
       "item": [
         {
-          "name": "Catálogo público",
+          "name": "Catálogo público (sin token)",
+          "description": "Público. No envía Authorization.",
           "request": {
             "method": "GET",
             "header": [],
@@ -790,18 +1061,70 @@
           ]
         },
         {
-          "name": "Listar productos (interno)",
+          "name": "Catálogo autenticado como administrador",
+          "description": "Con token de personal, la respuesta incluye costos internos.",
           "request": {
             "method": "GET",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/products?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Catálogo con costos obtenido\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Listar productos (interno)",
+          "description": "Guarda un productId existente como respaldo.",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/products?limit=50&status=all"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -817,12 +1140,13 @@
         },
         {
           "name": "Crear producto",
+          "description": "Crea un producto terminado activo y guarda productId.",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -832,7 +1156,7 @@
             "url": "{{baseUrl}}/products",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"code\": \"CAM-TEST-01\",\n  \"name\": \"Camisa de prueba\",\n  \"kind\": \"TERMINADO\",\n  \"category\": \"CAMISAS\",\n  \"material\": \"Drill\",\n  \"color\": \"Azul\",\n  \"size\": \"M\",\n  \"unit\": \"UNIDAD\",\n  \"stock\": 10,\n  \"minStock\": 3,\n  \"unitPrice\": 30000,\n  \"salePrice\": 55000,\n  \"description\": \"Producto creado desde Postman\",\n  \"location\": \"Bodega Principal\"\n}",
+              "raw": "{\n  \"code\": \"CAM-{{$timestamp}}\",\n  \"name\": \"Camisa de prueba\",\n  \"kind\": \"TERMINADO\",\n  \"category\": \"CAMISAS\",\n  \"material\": \"Drill\",\n  \"color\": \"Azul\",\n  \"size\": \"M\",\n  \"unit\": \"UNIDAD\",\n  \"stock\": 10,\n  \"minStock\": 3,\n  \"unitPrice\": 30000,\n  \"salePrice\": 55000,\n  \"description\": \"Producto creado desde Postman\",\n  \"location\": \"Bodega Principal\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -841,6 +1165,19 @@
             }
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -861,12 +1198,25 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/products/{{productId}}"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -885,7 +1235,7 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -905,35 +1255,24 @@
           },
           "event": [
             {
-              "listen": "test",
+              "listen": "prerequest",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Producto actualizado\", () => pm.response.to.have.status(200));"
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
                 ]
               }
-            }
-          ]
-        },
-        {
-          "name": "Reactivar producto",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              }
-            ],
-            "url": "{{baseUrl}}/products/{{productId}}/restore"
-          },
-          "event": [
+            },
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Producto reactivado\", () => pm.response.to.have.status(200));"
+                  "pm.test(\"Producto actualizado\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
@@ -946,12 +1285,25 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/products/{{productId}}"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -962,25 +1314,78 @@
               }
             }
           ]
+        },
+        {
+          "name": "Reactivar producto",
+          "description": "Se deja activo para poder agregarlo al carrito en la carpeta 06.",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/products/{{productId}}/restore"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Producto reactivado\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
       "name": "05 · Inventario",
+      "description": "- **Kardex** (`GET /inventory/movements`): `GERENTE_GENERAL`, `ADMIN_INVENTARIO` y `EMPLEADO`.\n- **Entradas, salidas y ajustes**: solo `GERENTE_GENERAL` y `ADMIN_INVENTARIO`.\nEl cliente no tiene acceso (403) y el empleado solo puede leer (403 al escribir); se comprueba en la carpeta 09.",
       "item": [
         {
-          "name": "Listar movimientos (Kardex)",
+          "name": "Listar movimientos (Kardex) con empleado",
+          "description": "El empleado sí puede consultar el Kardex.",
           "request": {
             "method": "GET",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{empleadoToken}}"
               }
             ],
             "url": "{{baseUrl}}/inventory/movements?limit=50"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de empleado antes de llamar a la API.",
+                  "const tokenVar = 'empleadoToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login empleado\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -993,13 +1398,13 @@
           ]
         },
         {
-          "name": "Registrar entrada",
+          "name": "Registrar entrada (administrador)",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -1019,6 +1424,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1030,13 +1448,13 @@
           ]
         },
         {
-          "name": "Registrar salida",
+          "name": "Registrar salida (administrador)",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -1056,6 +1474,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1067,13 +1498,13 @@
           ]
         },
         {
-          "name": "Registrar ajuste",
+          "name": "Registrar ajuste (administrador)",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -1093,6 +1524,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1106,7 +1550,8 @@
       ]
     },
     {
-      "name": "06 · Carrito",
+      "name": "06 · Carrito — cliente",
+      "description": "Requiere **clienteToken**. Cualquier usuario autenticado tiene su propio carrito, pero aquí se prueba el del cliente. Deja un producto para crear el pedido en la carpeta 07.",
       "item": [
         {
           "name": "Ver carrito",
@@ -1115,12 +1560,25 @@
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{clienteToken}}"
               }
             ],
             "url": "{{baseUrl}}/cart"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -1133,13 +1591,189 @@
           ]
         },
         {
+          "name": "Vaciar carrito",
+          "description": "Deja el carrito limpio antes de la prueba.",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/cart"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Carrito vaciado\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
           "name": "Agregar producto al carrito",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{clienteToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/cart/items",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"quantity\": 1\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Producto agregado\", () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Actualizar cantidad",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/cart/items/{{productId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"quantity\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cantidad actualizada\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Quitar producto del carrito",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/cart/items/{{productId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Producto quitado\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Agregar producto para el pedido",
+          "description": "Vuelve a agregar el producto; la carpeta 07 lo usará en el checkout.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
               },
               {
                 "key": "Content-Type",
@@ -1159,96 +1793,24 @@
           },
           "event": [
             {
-              "listen": "test",
+              "listen": "prerequest",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Producto agregado\", () => pm.response.to.have.status(201));"
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
                 ]
               }
-            }
-          ]
-        },
-        {
-          "name": "Actualizar cantidad",
-          "request": {
-            "method": "PATCH",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              },
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": "{{baseUrl}}/cart/items/{{productId}}",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"quantity\": 3\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          },
-          "event": [
+            },
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Cantidad actualizada\", () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Quitar producto del carrito",
-          "request": {
-            "method": "DELETE",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              }
-            ],
-            "url": "{{baseUrl}}/cart/items/{{productId}}"
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Producto quitado\", () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Vaciar carrito",
-          "request": {
-            "method": "DELETE",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              }
-            ],
-            "url": "{{baseUrl}}/cart"
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Carrito vaciado\", () => pm.response.to.have.status(200));"
+                  "pm.test(\"Producto agregado para el pedido\", () => pm.response.to.have.status(201));"
                 ]
               }
             }
@@ -1258,63 +1820,54 @@
     },
     {
       "name": "07 · Pedidos",
+      "description": "- El **cliente** crea su pedido, consulta los suyos y ve su detalle.\n- El **administrador** lista todos los pedidos, cambia estados y cancela (restaura stock).\n- El cliente no puede listar todos los pedidos ni cambiar estados (403, ver carpeta 09).",
       "item": [
         {
-          "name": "Mis pedidos",
+          "name": "Mis pedidos (cliente)",
           "request": {
             "method": "GET",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{clienteToken}}"
               }
             ],
             "url": "{{baseUrl}}/orders/my"
           },
           "event": [
             {
-              "listen": "test",
+              "listen": "prerequest",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Pedidos obtenidos\", () => pm.response.to.have.status(200));"
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
                 ]
               }
-            }
-          ]
-        },
-        {
-          "name": "Listar pedidos (personal)",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              }
-            ],
-            "url": "{{baseUrl}}/orders?limit=50&status=all"
-          },
-          "event": [
+            },
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Listado obtenido\", () => pm.response.to.have.status(200));"
+                  "pm.test(\"Pedidos del cliente obtenidos\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Crear pedido (checkout)",
+          "name": "Crear pedido (checkout del cliente)",
+          "description": "Convierte el carrito en pedido y guarda orderId.",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{clienteToken}}"
               },
               {
                 "key": "Content-Type",
@@ -1334,6 +1887,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1347,37 +1913,124 @@
           ]
         },
         {
-          "name": "Obtener pedido",
+          "name": "Obtener mi pedido (cliente dueño)",
           "request": {
             "method": "GET",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{clienteToken}}"
               }
             ],
             "url": "{{baseUrl}}/orders/{{orderId}}"
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Pedido obtenido\", () => pm.response.to.have.status(200));"
+                  "pm.test(\"Pedido propio obtenido\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Cambiar estado del pedido",
+          "name": "Obtener pedido como administrador",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/orders/{{orderId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Pedido obtenido por el administrador\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Listar todos los pedidos (administrador)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/orders?limit=50&status=all"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Listado de pedidos obtenido\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cambiar estado a CONFIRMADO (administrador)",
           "request": {
             "method": "PATCH",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -1397,6 +2050,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1408,13 +2074,14 @@
           ]
         },
         {
-          "name": "Cancelar pedido",
+          "name": "Cancelar pedido (administrador)",
+          "description": "Cancela el pedido y restaura el stock automáticamente.",
           "request": {
             "method": "PATCH",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -1434,6 +2101,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1443,20 +2123,59 @@
               }
             }
           ]
+        },
+        {
+          "name": "Vaciar carrito (limpieza)",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/cart"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Carrito limpio\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
       "name": "08 · PQRS",
+      "description": "- **Radicar** es público (permite anónimo) o autenticado.\n- El **cliente** consulta, edita y elimina solo sus propias solicitudes.\n- La **bandeja completa**, el cambio de estado y el borrado de cualquier PQRS son para `GERENTE_GENERAL` y `EMPLEADO`.",
       "item": [
         {
-          "name": "Radicar PQRS (autenticado)",
+          "name": "Radicar PQRS (cliente)",
+          "description": "Autenticado como cliente; guarda pqrsId.",
           "request": {
             "method": "POST",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{clienteToken}}"
               },
               {
                 "key": "Content-Type",
@@ -1476,6 +2195,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1489,7 +2221,7 @@
           ]
         },
         {
-          "name": "Radicar PQRS (anónima)",
+          "name": "Radicar PQRS (anónima, pública)",
           "request": {
             "method": "POST",
             "header": [
@@ -1522,37 +2254,50 @@
           ]
         },
         {
-          "name": "Mis PQRS",
+          "name": "Mis PQRS (cliente)",
           "request": {
             "method": "GET",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{clienteToken}}"
               }
             ],
             "url": "{{baseUrl}}/pqrs/my"
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"PQRS obtenidas\", () => pm.response.to.have.status(200));"
+                  "pm.test(\"PQRS del cliente obtenidas\", () => pm.response.to.have.status(200));"
                 ]
               }
             }
           ]
         },
         {
-          "name": "Actualizar mi PQRS",
+          "name": "Actualizar mi PQRS (cliente)",
           "request": {
             "method": "PATCH",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{clienteToken}}"
               },
               {
                 "key": "Content-Type",
@@ -1572,6 +2317,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1583,18 +2341,68 @@
           ]
         },
         {
-          "name": "Listar PQRS (personal)",
+          "name": "Obtener mi PQRS (cliente dueño)",
           "request": {
             "method": "GET",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/pqrs/{{pqrsId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"PQRS propia obtenida\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Listar PQRS (administrador)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
               }
             ],
             "url": "{{baseUrl}}/pqrs?limit=50"
           },
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -1607,37 +2415,13 @@
           ]
         },
         {
-          "name": "Obtener PQRS",
-          "request": {
-            "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{token}}"
-              }
-            ],
-            "url": "{{baseUrl}}/pqrs/{{pqrsId}}"
-          },
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"PQRS obtenida\", () => pm.response.to.have.status(200));"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "name": "Cambiar estado de PQRS",
+          "name": "Cambiar estado de PQRS (administrador)",
           "request": {
             "method": "PATCH",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               },
               {
                 "key": "Content-Type",
@@ -1657,6 +2441,19 @@
           },
           "event": [
             {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
@@ -1668,16 +2465,982 @@
           ]
         },
         {
-          "name": "Eliminar mi PQRS",
+          "name": "Eliminar PQRS (administrador)",
           "request": {
             "method": "DELETE",
             "header": [
               {
                 "key": "Authorization",
-                "value": "Bearer {{token}}"
+                "value": "Bearer {{adminToken}}"
               }
             ],
-            "url": "{{baseUrl}}/pqrs/my/{{pqrsId}}"
+            "url": "{{baseUrl}}/pqrs/{{pqrsId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"PQRS eliminada\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "09 · Permisos por rol (200 vs 403)",
+      "description": "Valida los límites reales del backend. Ejecuta antes las carpetas 01–08.\n\n| Recurso | Administrador | Empleado | Cliente |\n|---|---|---|---|\n| Usuarios | 200 | 403 | 403 |\n| Proveedores | 200 | 403 | 403 |\n| Crear/editar productos | 200 | 403 | 403 |\n| Kardex | 200 | 200 | 403 |\n| Entradas/salidas/ajustes | 200 | 403 | 403 |\n| Listar todos los pedidos | 200 | 200 | 403 |\n| Cambiar estado de pedido | 200 | 200 | 403 |\n| Bandeja PQRS / cambio de estado | 200 | 200 | 403 |\n| Carrito, mis pedidos y mis PQRS | 200 | 200 | 200 |\n\nLas peticiones sin token deben responder 401.",
+      "item": [
+        {
+          "name": "Administrador: usuarios permitido (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/users?limit=5&status=all"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Administrador consulta usuarios\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Administrador: proveedores permitido (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/suppliers?limit=5&status=all"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Administrador consulta proveedores\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Administrador: Kardex permitido (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/inventory/movements?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Administrador consulta Kardex\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Administrador: pedidos permitido (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/orders?limit=5&status=all"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Administrador lista pedidos\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Administrador: bandeja PQRS permitida (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{adminToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/pqrs?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de administrador antes de llamar a la API.",
+                  "const tokenVar = 'adminToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login administrador (gerente)\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Administrador consulta PQRS\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Empleado: Kardex permitido (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{empleadoToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/inventory/movements?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de empleado antes de llamar a la API.",
+                  "const tokenVar = 'empleadoToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login empleado\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Empleado consulta Kardex\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Empleado: pedidos permitido (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{empleadoToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/orders?limit=5&status=all"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de empleado antes de llamar a la API.",
+                  "const tokenVar = 'empleadoToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login empleado\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Empleado lista pedidos\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Empleado: bandeja PQRS permitida (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{empleadoToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/pqrs?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de empleado antes de llamar a la API.",
+                  "const tokenVar = 'empleadoToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login empleado\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Empleado consulta PQRS\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Empleado: usuarios denegado (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{empleadoToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/users?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de empleado antes de llamar a la API.",
+                  "const tokenVar = 'empleadoToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login empleado\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Empleado no administra usuarios\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Empleado: crear producto denegado (403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{empleadoToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/products",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de empleado antes de llamar a la API.",
+                  "const tokenVar = 'empleadoToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login empleado\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Empleado no crea productos\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Empleado: movimiento de inventario denegado (403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{empleadoToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/inventory/movements/entry",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de empleado antes de llamar a la API.",
+                  "const tokenVar = 'empleadoToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login empleado\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Empleado no registra movimientos\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: su carrito permitido (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/cart"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente consulta su carrito\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: sus pedidos permitido (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/orders/my"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente consulta sus pedidos\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: sus PQRS permitido (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/pqrs/my"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente consulta sus PQRS\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: detalle de su pedido permitido (200)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/orders/{{orderId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente consulta su pedido\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: usuarios denegado (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/users?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente no administra usuarios\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: proveedores denegado (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/suppliers?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente no consulta proveedores\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: listar todos los pedidos denegado (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/orders?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente no lista todos los pedidos\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: crear producto denegado (403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/products",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente no crea productos\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: inventario denegado (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/inventory/movements?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente no consulta inventario\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: bandeja PQRS denegada (403)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              }
+            ],
+            "url": "{{baseUrl}}/pqrs?limit=5"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente no consulta la bandeja PQRS\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: cambiar estado de pedido denegado (403)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/orders/{{orderId}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"CONFIRMADO\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente no cambia estados de pedidos\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cliente: cambiar estado de PQRS denegado (403)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{clienteToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/pqrs/{{pqrsId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"en_revision\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Valida que exista el token de cliente antes de llamar a la API.",
+                  "const tokenVar = 'clienteToken';",
+                  "if (!pm.collectionVariables.get(tokenVar)) {",
+                  "    throw new Error('Falta ' + tokenVar + '. Ejecuta primero \"01 · Autenticación → Login cliente\".');",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Cliente no cambia estados de PQRS\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"Responde con mensaje de acceso denegado\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Sin token: acceso denegado (401)",
+          "description": "Sin Authorization, un endpoint protegido responde 401.",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/users?limit=5"
           },
           "event": [
             {
@@ -1685,7 +3448,8 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"PQRS eliminada\", () => pm.response.to.have.status(200));"
+                  "pm.test(\"Sin token no se puede entrar\", () => pm.response.to.have.status(401));",
+                  "pm.test(\"Responde con mensaje de error\", () => pm.expect(pm.response.json()).to.have.property(\"msg\"));"
                 ]
               }
             }
